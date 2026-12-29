@@ -1,1 +1,90 @@
-ل
+name: Build Windows Installer (32 & 64 bit)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        include:
+          - arch: x86
+            python-arch: "3.11"
+            tag: "32bit"
+          - arch: x64
+            python-arch: "3.11"
+            tag: "64bit"
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Python (${{ matrix.tag }})
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-arch }}
+          architecture: ${{ matrix.arch }}
+      - name: Install PyInstaller
+        run: pip install pyinstaller
+      - name: Build EXE (${{ matrix.tag }})
+        run: pyinstaller --noconfirm --onefile --windowed --uac-admin --name "MacZorn_${{ matrix.tag }}" mac_zorn.py
+      - name: Upload EXE Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MacZorn-${{ matrix.tag }}
+          path: dist/MacZorn_${{ matrix.tag }}.exe
+
+  build-installer:
+    needs: build-exe
+    runs-on: windows-latest
+    steps:
+      - name: Download 32-bit EXE
+        uses: actions/download-artifact@v4
+        with:
+          name: MacZorn-32bit
+          path: release
+      - name: Download 64-bit EXE
+        uses: actions/download-artifact@v4
+        with:
+          name: MacZorn-64bit
+          path: release
+      - name: Create Inno Setup Script
+        shell: pwsh
+        run: |
+          @"
+          [Setup]
+          AppName=ماك زرن - Mac Zorn
+          AppVersion=1.0
+          DefaultDirName={autopf}\MacZorn
+          DefaultGroupName=ماك زرن
+          OutputDir=installer
+          OutputBaseFilename=MacZorn_Setup_32_64bit
+          Compression=lzma2
+          SolidCompression=yes
+          ArchitecturesInstallIn64BitMode=x64compatible
+          PrivilegesRequired=admin
+
+          [Languages]
+          Name: "arabic"; MessagesFile: "compiler:Languages\Arabic.isl"
+
+          [Files]
+          Source: "release\MacZorn_64bit.exe"; DestDir: "{app}"; DestName: "MacZorn.exe"; Check: Is64BitInstallMode
+          Source: "release\MacZorn_32bit.exe"; DestDir: "{app}"; DestName: "MacZorn.exe"; Check: not Is64BitInstallMode
+
+          [Icons]
+          Name: "{group}\ماك زرن"; Filename: "{app}\MacZorn.exe"
+          Name: "{autodesktop}\ماك زرن"; Filename: "{app}\MacZorn.exe"
+
+          [Run]
+          Filename: "{app}\MacZorn.exe"; Description: "تشغيل ماك زرن الآن"; Flags: nowait postinstall skipifsilent
+          "@ | Out-File -FilePath setup.iss -Encoding UTF8
+      - name: Compile Installer with Inno Setup
+        run: |
+          choco install innosetup -y
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" setup.iss
+      - name: Upload Final Setup EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: MacZorn_Windows_Installer
+          path: installer/MacZorn_Setup_32_64bit.exe
